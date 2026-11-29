@@ -18,7 +18,7 @@ header-includes:
 # Console: rmarkdown::render("baseline_figures.Rmd", params = list(results_dir = "archive_baseline_IEA_CP_YYYYMMDD_HHMM"),
 #            output_dir = "archive_baseline_IEA_CP_YYYYMMDD_HHMM", output_file = "baseline_figures_IEA_CP.pdf")
 params:
-  results_dir: "archive_calibration_IEA_CP_20261119_2337"   # change here! Or "." for Results folder
+  results_dir: "."   # change here! Or "." for Results folder
 knit: (function(input, ...) {
     p <- rmarkdown::yaml_front_matter(input)$params;
     rmarkdown::render(input, output_dir = file.path(dirname(input), p$results_dir),
@@ -1319,7 +1319,7 @@ df %>%
 files = rfiles("results_file_long.*4.parquet")
 head(open_dataset(files[1]),5)
 
-files = rfiles("results_file_long.*2.csv")
-names(read_csv(files[1]))
+# files = rfiles("results_file_long.*2.csv")
+# names(read_csv(files[1]))
 ```
 

@@ -19,11 +19,11 @@ header-includes:
 # Console: rmarkdown::render("scenario_figures.Rmd", params = list(results_dir = ".", baseline_dir = ".", scenario = "cprice_disagg"),
 #            output_dir = ".", output_file = "scenario_figures_cprice_disagg.pdf")
 params:
-  results_dir: "."    # change here! 
+  results_dir: "IEA_NZ_ext_202611281300"    # change here! 
   # scenario results folder, relative to Results/ ("." = current, or e.g. archive_scenario_cprice_disagg_YYYYMMDD_HHMM); the PDF is written there
-  baseline_dir: "."   # change here! 
+  baseline_dir: "IEA_CP_202611281300"   # change here! 
   # baseline results folder to compare against, relative to Results/
-  scenario: "IEA_CP"        # one scenario name, a list to compare (["IEA_CP", "IEA_CP2"], at most three), or "" for every scenario in results_dir (the first three)
+  scenario: ["IEA_CP", "IEA_NZ_ext"]        # one scenario name, a list to compare (["IEA_CP", "IEA_CP2"], at most three), or "" for every scenario in results_dir (the first three)
 knit: (function(input, ...) {
     p <- rmarkdown::yaml_front_matter(input)$params;
     d <- file.path(dirname(input), p$results_dir);

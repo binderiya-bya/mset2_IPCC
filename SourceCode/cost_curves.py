@@ -60,19 +60,32 @@ class cost_curves:
         p_min = 0.01
         df['p_prev'] = df['p_prev'].clip(lower=p_min)
         df['p_curr'] = df['p_curr'].clip(lower=p_min)
+        
+        df['p_global'] = df.groupby('PROD_COMM')['p_prev'].transform('max')
+        # Adjust cost changes based on margins
+        msk = df['PROD_COMM'].isin([4, 5])
+        
+        # Initial extraction margin relative to global oil price
+        margin = ((df.loc[msk, 'p_global'] - df.loc[msk, 'p_prev']) / df.loc[msk, 'p_global'])
 
         df['cost_change_share'] = 0.0
         # positive
         df['cost_change_share_pos'] = np.nan_to_num((df['x_curr']-df['x_prev'])/df['x_curr'], nan=0.0, posinf=0.0, neginf=0.0)
+        # If prices increase
+        df.loc[msk, 'cost_change_share_pos'] = df.loc[msk, 'cost_change_share_pos'] * (1 - margin)
         df.loc[df['x_prev'] <= df['x_curr'], 'cost_change_share'] = df.loc[df['x_prev'] <= df['x_curr'], 'cost_change_share_pos']
         # negative
         df['cost_change_share_neg'] = np.nan_to_num((df['x_prev']-df['x_curr'])/df['x_prev'], nan=0.0, posinf=0.0, neginf=0.0)
+        # If prices decrease
+        df.loc[msk, 'cost_change_share_neg'] = df.loc[msk, 'cost_change_share_neg'] * margin
         df.loc[df['x_prev'] >= df['x_curr'], 'cost_change_share'] = df.loc[df['x_prev'] >= df['x_curr'], 'cost_change_share_neg']
-
-        df['input_cost_change'] = np.nan_to_num(df['p_curr']/df['p_prev'], nan=1.0, posinf=1.0, neginf=1.0) - 1.0
-
-        #? then use input_cost_change to
         
+        #? then use input_cost_change to
+        df['input_cost_change'] = np.nan_to_num(df['p_curr']/df['p_prev'], nan=1.0, posinf=1.0, neginf=1.0) - 1.0
+        # Price increase adj
+        df.loc[msk & (df['p_prev'] <= df['p_curr']), 'input_cost_change'] *= (1 - margin)
+        # Price decrease adj
+        df.loc[msk & (df['p_prev'] >= df['p_curr']), 'input_cost_change'] *= margin ** 2
         # TODO -> increase labour demand
         # TODO -> increase capital demand
         # TODO -> increase inputs
