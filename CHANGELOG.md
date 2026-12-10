@@ -9,11 +9,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-10 — NZE scenario: transport electricity rows revalued _[Prepared by Claude]_
+
+#### Changed
+
+* `Data/MSET_data/Scenarios/IEA_NZ.xlsx`, sheet `Input-output coefficients`, rows 46-55 (electricity into sector 19, type `replace`), years 2020-2050: each value is now `2019 value + (old value - 2019 value) x (regional average electricity price / transport's own 2019 implicit price)`. The electricity added to transport in EJ is as before; it is valued at the regional average price instead of transport's own (factors: AFR 1.40, AJN 0.62, EAS 0.45, EEA 0.78, EUR 0.35, LAC 0.28, MEN 0.02 (world average price, `REGIONAL_AVG_USE_WORLD`), NAM 0.29, SAS 0.29, SEP 0.29; regional average without the power sector's own purchases, `REGIONAL_AVG_EXCLUDE_OWN_USE = True`). 2019 values, the oil rows (36-45) and all other sheets are unchanged (all 33 sheets compared cell by cell). The added electricity is also scaled by 0.35 in every region: the rows gave sector 19 all of IEA's transport electricity (38 EJ in 2050 against 37 EJ for all transport in IEA NZE), while light-duty vehicles sit in households and part of trucks and buses in other industries; about 14-15 EJ of traction electricity remain in sector 19 (rail plus 55-60% of trucks, buses and two-wheelers). **To be run with `REGIONAL_AVG_FUELS = {15: [19]}`** and a calibration made with the same setting.
+* Original workbook: `IEA_NZ_11-29.xlsx` (same folder; `IEA_NZ_before_transport_price_fix.xlsx` is an identical second copy).
+* Static estimate on the 29 Nov results, model not run: world transport GVA in NZE against CPS goes from -10.9% to about +3% in 2030 and from -35% to about +3% in 2050; transport's electricity purchases in 2050 from 3.4 to 0.55 trn USD. Regional pattern: the same fuel mix in every region. MEN, which got almost no electricity in the original rows (0.1 EJ in 2050, a by-product of its implicit price of 4.25 USD/kWh), is brought in line: added electricity in 2050 = 0.35 x 1.3157 (added electricity / remaining oil in the other regions) x its remaining oil use = 0.64 EJ, valued at the world average price, straight line from 2019; its row ends at 0.057 in 2050 and its transport GVA is about -13% against CPS in 2050 (static estimate).
+
+### 2026-12-10 — Regional average fuel prices (optional, off by default) _[Prepared by Claude]_
+
+#### Added
+
+* `REGIONAL_AVG_FUELS` at the top of the `ener_balance` class (`SourceCode/ener_balance.py`): which fuels and which using sectors get the regional average implicit price (payments by all industries / physical use by all industries) instead of their own. `{}` or `[]` = off (default, results unchanged), `{15: [19]}` = electricity bought by sector 19 only, `{15: 'ALL'}` or `[15]` = electricity for all users, `'ALL'` = every fuel and user. Households, government and investment keep their own regional price. With all users of a fuel selected, the region's physical total stays at the energy data and is spread over sectors by what they pay; with only some users selected, their fuel use changes and the region's total with it.
+* `REGIONAL_AVG_EXCLUDE_OWN_USE = True` (added later the same day): the regional average leaves out what the sector producing the fuel buys of its own product (electricity bought by the power sector: 16 EJ at high implicit prices). With `{15: [19]}` transport's 2019 electricity use is then 3.2 EJ (1.4 with its own price). **The 10 Dec IEA_CP calibration was made before this change (average including the power sector, 2.7 EJ); recalibrate before the baseline and NZE runs.**
+* `REGIONAL_AVG_USE_WORLD = {15: ['MEN']}` (added later the same day): for the listed fuel and regions the industry average is replaced by the world average. Middle East industries pay 0.19 USD/kWh for electricity on paper (88 bn USD for 1.64 EJ; the payments sit in metals, construction, oil extraction and water, which have almost no electricity in the energy data), against 0.04 for its households and 0.10 for the world. `{}` switches it off.
+* Guard for the regional averages: an average below the world average / 100 is replaced by the world average (industries: only AJN lignite, 18 thousand USD against 443 PJ). The flow-level guard still applies to fuels that are not listed.
+* `Results/implicit_fuel_prices_2019.xlsx`: implicit prices by fuel and region, by using sector, and how much energy moves between sectors under the regional average.
+* **Why it is off:** with `'ALL'` 38% of industrial hard coal use, 41% of gas, 45% of refined products and 30% of electricity change sector in the base year; the power sector's hard coal use falls from 95 to 45 EJ and its gas use from 59 to 39 EJ, and transport's oil use from 46 to 22 EJ. With `[15]` only electricity is affected (transport 1.4 to 2.7 EJ, chemicals 7.7 to 3.1 EJ). With `{15: [19]}` only transport's electricity changes (1.4 to 2.7 EJ; world industrial electricity use 82.0 to 83.4 EJ). Any setting other than off needs a new calibration, and the transport rows of the `Input-output coefficients` sheet in `IEA_NZ.xlsx` have to be rebuilt with the new price. Function tested on the input data; model not run.
+
+### 2026-11-26 — Energy intensity sheet now usable _[Prepared by Claude]_
+
+- **What changed**: a scenario workbook with an "Energy intensity" sheet (yearly relative change in a sector's energy use per unit of output) can now be run. Before, the sector codes read from that sheet were text and did not match the integer codes in the energy balance.
+- **Where**: `SourceCode/scenario.py`, `set_exog_ener_intensity`.
+- **Effect on results**: none for workbooks without the sheet. `IEA_NZ_ext.xlsx` now has the sheet (transport, services, light industry), plus coal, gas and coke coefficient rows for sectors 11 and 12.
+
+### 2026-11-26 — Speed terms in the wage and employment equations _[Prepared by Claude]_
+
+#### Added
+
+* `wage_speed` (0.15) and `employment_adjust` (0.3). The values are set near the top of `ModelRun.__init__` in `SourceCode/model_class.py` (`WAGE_SPEED`, `EMPLOYMENT_ADJUST`); 0 switches a term off, and a line with the same name in the `.ini` file overrides the value for that run. **They are on by default, so results change: recalibrate before the next baseline and scenario runs.**
+* `wage_speed`: the wage equation gets a fourth term. Every year wages close that share of the gap between productivity and the real wage (wage / cpi), both measured since the base year, by region and sector, capped at 3 points of wage growth a year (`initiate_modules.py`, `income.py`). The estimated short-run responses are unchanged; in the long run the real wage follows productivity, so the labour share stops drifting down (2019 to 2050 without the term: Africa 0.35 to 0.18, North America 0.48 to 0.37).
+* `employment_adjust`: employment gets extra growth of `employment_adjust` × (unemployment rate − base-year rate), the same percentage in every sector of a region, capped at 2 points a year (`initiate_modules.py`, `employment.py`). The estimated output, wage and capital terms of the employment equation are unchanged. Without the term nothing ties employment to the labour force (Africa's unemployment rate goes from 8% to 37% by 2050; East Asia and AJN reach about 1%). The effect is reported inside `dempl_productivity`.
+* Checked outside the model only, on the 25 Nov calibration results and one term at a time: with `wage_speed = 0.15` real wage growth 2024–2050 moves from 0.3–2.5% to 0.9–3.9% a year, close to output per worker; with `employment_adjust = 0.3` unemployment in 2050 is 10% in Africa (36% without) and 4% in East Asia (1% without). Model not run.
+
+### 2026-11-26 — CO2 reporting from fuel use _[Prepared by Claude]_
+
+#### Changed
+
+* `Results/results_share.py` and `Data/energy_data_check.ipynb`: CO2 is now fuel use in the results times the base-year emission factor of the same region, user and fuel (households and other final demand included; process emissions not). Levels, the difference from the baseline and the change on the previous year all come from these levels; the `INCLUDE_CO2` switch is gone. The model's `emissions_<run>_<year>.parquet` files are no longer read: each year they hold the percentage change in fuel use times base-year emissions, so adding them up gave a negative level for the European power sector by 2050 (−39 Mt, against 392 Mt from fuel use and 386 Mt in IEA). Tested on the 25 Nov calibration results; the model's emissions output itself is unchanged.
+
+<<<<<<< Updated upstream
 ### 2026-11-24 — Fuel substitution: full change now reaches the IO coefficients _[Prepared by Claude]_
 
 #### Fixed
 
 * `calc_fuel_substitution`: each supplier's share of a fuel change was divided by the whole fuel's use, so a fuel received only the sum of its squared supplier/product shares of the intended change. Every supplier and product within a fuel now moves by the fuel's own percentage change, and a sector's fuel total is conserved. Results change for all fuels in industry; recalibrate, and review energy elasticities tuned before this fix. Model not re-run.
+=======
+### 2026-11-25 — Results workbook script _[Prepared by Claude]_
+
+#### Added
+
+* `Results/results_share.py`: writes the results workbook shared outside the team (`results_share_mset2_<m-d-yyyy>.xlsx`: scenario and classification sheets, GDP, sectoral GVA % difference, fuel demand, CPI) for a baseline and one or more scenarios, read from the result files in `Results/` or an archive folder. All inputs are set at the top of the script: result folders, runs (baseline `IEA_CP`, labelled `IEA_CPS`; scenario `IEA_NZ`), years, and the grouping workbook in `Data/MSET_data/Country_groupings/`, which supplies the regions (with countries) and sectors (with GLORIA sectors) of the Classifications sheet and the sector rows. Every table states its unit of measurement. `Results/.gitignore` lets git see the script.
+>>>>>>> Stashed changes
 
 ### 2026-11-20 — Household residential channel: heating fuels ↔ electricity _[Prepared by Claude]_
 

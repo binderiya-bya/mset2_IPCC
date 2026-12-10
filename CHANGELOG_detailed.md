@@ -4,6 +4,16 @@ This file records detailed technical notes on significant refactors and migratio
 
 ---
 
+## 2026-12-10 — Regional average fuel prices
+
+- `ener_balance.py`: class attributes `REGIONAL_AVG_FUELS` (default `[]`; `'ALL'`, a list of fuels, or a dict fuel -> `'ALL'` / list of users, resolved by `_regional_avg_selection`) and `REGIONAL_PRICE_OUTLIER_RATIO` (100). `calc_fuel_implicit_price` splits the selected flows off after the raw price is computed and sends them to the new `_regional_avg_fuel_price`; the other fuels go through the unchanged flow-level steps (guard against the sector x fuel median, physical-weighted average over suppliers). The two parts are concatenated; columns and row count are as before.
+- `_regional_avg_fuel_price`: user group = all industries (`IND`) or the final demand category; price = sum of `z_bp` / sum of `physical_value` by `REG_imp` x user group x `TRAD_COMM`. Guard: price missing, not positive, or below the world price of the fuel and user group / 100 is replaced by the world price (sum over regions). The world price is used as reference because the median of the regions is not an energy price for coke and waste (it flagged SAS coke at 3.8 USD/GJ against a median of 432).
+- With a user selection the average is still computed over all industries of the region (`_regional_avg_fuel_price` receives all flows of the fuel and a `keep` mask); only the selected flows take it, the others stay on the flow-level path.
+- `REGIONAL_AVG_EXCLUDE_OWN_USE` (default True): flows with `PROD_COMM == TRAD_COMM` are left out of the sums behind the industry average (`z_avg`, `physical_avg` set to 0 for them); they still receive the average when selected.
+- `REGIONAL_AVG_USE_WORLD` ({fuel: [regions]}, default `{15: ['MEN']}`): after the guard, the industry average of the listed region x fuel is set to the world price already computed for the guard (`ref_price`).
+- Flows without physical data still have no price (same coverage as before).
+- Test (function called on `Data/` with a stub object, model not run): `[]` returns exactly the earlier prices; `[15]` leaves all non-electricity prices identical; `{15: [19]}` changes only the electricity rows of sector 19; `'ALL'` keeps the industrial physical total of every region x fuel at the `ALL_FUELS` value except AJN lignite. The earlier flow-level guard lowers world industrial use against `ALL_FUELS` by 2.3% for hard coal, 3.5% for gas and 2.6% for refined products; the regional average does not.
+
 ## 2026-11-24 — Fuel-substitution relative change
 
 - `ener_balance.py::calc_fuel_substitution`: `fuel_use_change` is split to flow level (`share_in_fuel * component_share`), but `fuel_use_change_relative` divided it by the fuel-level `fuel_use`. The applied fuel change was `intended * sum(s_c^2)` (`s_c` = flow share within the fuel group, which pools suppliers and products, e.g. hard coal and coke). The denominator is now `fuel_use * share_in_fuel * component_share`.

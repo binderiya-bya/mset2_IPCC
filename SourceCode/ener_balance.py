@@ -59,6 +59,37 @@ class ener_balance:
     delta_emissions
         Calculates changes in pollutants.
     """ 
+    # ! regional average fuel prices (10 Dec 2026)
+    # ! Which fuels (TRAD_COMM numbers) and which users (PROD_COMM numbers, or 'FD_1' / 'FD_3' / 'FD_4') get the
+    # ! regional average implicit price instead of their own (see _regional_avg_fuel_price). The average is always
+    # ! taken over all industries of the region; a final demand category gets its own regional price.
+    # !   {} or []                off: flow-level prices everywhere (own price of each user, averaged over suppliers)
+    # !   {15: [19]}              electricity bought by sector 19 only (numbers as in sheet P)
+    # !   {15: [19, 17], 10: [19]}  several fuels, each with its own list of users
+    # !   {15: 'ALL'} or [15]     electricity, all users
+    # !   'ALL'                   every fuel in ALL_FUELS, all users
+    # ! With all users of a fuel selected, the region's physical total of that fuel stays at the ALL_FUELS value and
+    # ! is spread over users by what they pay. With only some users selected, their fuel use changes and nobody
+    # ! else's does, so the region's total changes too (e.g. {15: [19]}: transport's electricity use goes from 1.4 to 2.7 EJ in 2019 and the world total with it).
+    # ! Off by default: with 'ALL' the power sector's base-year hard coal use falls from 95 to 45 EJ and its gas use
+    # ! from 59 to 39 EJ (it pays less per GJ than other industries), see Results/implicit_fuel_prices_2019.xlsx
+    REGIONAL_AVG_FUELS = {15: [19]}
+    # ! True: the regional average leaves out what the sector producing the fuel buys of its own product
+    # ! (electricity bought by the power sector, gas by gas extraction, ...): mostly trade within the sector,
+    # ! at prices that other users do not pay. Such flows still take the average if they are selected above.
+    REGIONAL_AVG_EXCLUDE_OWN_USE = True
+    # ! Regions whose industry average is replaced by the world average of the fuel (payments / physical use of the
+    # ! industries of all regions, own use left out as above): for region x fuel pairs where payments and energy
+    # ! data do not match. {fuel: [regions]}; {} = none.
+    # ! Middle East electricity: industries pay 0.19 USD/kWh on paper (payments sit in metals, construction, oil
+    # ! extraction and water, which have almost no electricity in the energy data) against 0.04 for its households
+    # ! and 0.10 for the world.
+    REGIONAL_AVG_USE_WORLD = {15: ['MEN']}
+    # ! guard on the regional averages (low side only): an average below
+    # ! (world average for that fuel and user group) / REGIONAL_PRICE_OUTLIER_RATIO,
+    # ! or one that cannot be computed, is replaced by that world average
+    REGIONAL_PRICE_OUTLIER_RATIO = 100.0
+
     def __init__(self, EXOG_VARS, scenario, refining_sectors):
         self.IND_BASE = EXOG_VARS.IND_BASE.reset_index()
         self.HH_BASE = EXOG_VARS.HH_BASE.reset_index()
@@ -149,6 +180,17 @@ class ener_balance:
         # kUSD / TJ
         mrio['implicit_price'] = mrio['z_bp'] / mrio['physical_value']
 
+        # flows on the regional average are split off here; the rest goes through the flow-level steps below
+        use_avg = self._regional_avg_selection(mrio)
+        price_avg = None
+        if use_avg.any():
+            # the average is taken over all users of the fuel and kept for the selected users only
+            in_fuel = mrio['TRAD_COMM'].isin(mrio.loc[use_avg, 'TRAD_COMM'].unique())
+            price_avg = self._regional_avg_fuel_price(mrio[in_fuel], keep=use_avg[in_fuel].to_numpy())
+        mrio = mrio[~use_avg]
+        if len(mrio) == 0:
+            return price_avg
+
         # ! guard against monetary/physical mismatches in the input data (e.g. AJN lignite -> power:
         # ! 18 kUSD vs 442,551 TJ gives 4e-5 kUSD/TJ, so any growth of the monetary flow explodes fuel use).
         # ! only the too-LOW side is guarded (that is what inflates physical use): flows priced below
@@ -175,8 +217,91 @@ class ener_balance:
         mrio['implicit_price'] = mrio['implicit_price'] * mrio['share']
         mrio['implicit_price'] = mrio.groupby(['REG_imp','PROD_COMM','TRAD_COMM'])['implicit_price'].transform('sum')
 
-        return mrio[['REG_imp','REG_exp','PROD_COMM','TRAD_COMM','implicit_price']]
+        price_flow = mrio[['REG_imp','REG_exp','PROD_COMM','TRAD_COMM','implicit_price']]
+        if price_avg is not None:
+            return pd.concat([price_flow, price_avg], ignore_index=True)
+        return price_flow
 
+
+    def _regional_avg_selection(self, mrio):
+        # True for the flows that get the regional average price, from REGIONAL_AVG_FUELS (see the class attribute)
+        cfg = self.REGIONAL_AVG_FUELS
+        if isinstance(cfg, str):
+            return pd.Series(cfg.upper() == 'ALL', index=mrio.index)
+        if not isinstance(cfg, dict):
+            cfg = {fuel: 'ALL' for fuel in cfg}
+        users = mrio['PROD_COMM'].astype(str)
+        sel = pd.Series(False, index=mrio.index)
+        for fuel, who in cfg.items():
+            in_fuel = mrio['TRAD_COMM'] == int(fuel)
+            if isinstance(who, str) and who.upper() == 'ALL':
+                sel |= in_fuel
+            else:
+                who = [who] if isinstance(who, (str, int)) else who
+                sel |= in_fuel & users.isin([str(u) for u in who])
+        return sel
+
+    def _regional_avg_fuel_price(self, mrio, keep=None):
+        # mrio: all flows of the fuels concerned; keep: True for the rows to return (None = all)
+        # one implicit price (kUSD / TJ) per importing region x user group x fuel (TRAD_COMM)
+        #   user group: all industries together ('IND'); each final demand category on its own
+        #   price = sum of payments / sum of physical use over all flows of the group (all user sectors, all suppliers)
+        # ? the group's physical total per region and fuel stays at the ALL_FUELS value; within the group it is
+        # ? spread over users in proportion to what they pay, so a sector's fuel use no longer has to equal ALL_FUELS
+        # ? (e.g. electricity bought by transport: its payments cover more than the traction electricity in the energy data)
+        # ? supplier-level and sector-level mismatches between payments and physical use cancel in the sums, so the
+        # ? flow-level guard of the earlier method is not applied here; the guard below works on the averages
+        mrio = mrio.copy()
+        prod = mrio['PROD_COMM'].astype(str)
+        mrio['user_group'] = np.where(prod.str.startswith('FD'), prod, 'IND')
+        mrio['kept'] = True if keep is None else keep
+        keys = ['REG_imp','user_group','TRAD_COMM']
+
+        # own use (user sector = fuel sector) is left out of the sums behind the industry average
+        own_use = (mrio['user_group'] == 'IND') & (prod == mrio['TRAD_COMM'].astype(str)) & bool(self.REGIONAL_AVG_EXCLUDE_OWN_USE)
+        mrio['z_avg'] = mrio['z_bp'].where(~own_use, 0.0)
+        mrio['physical_avg'] = mrio['physical_value'].where(~own_use, 0.0)
+
+        tot = mrio.groupby(keys, observed=True).agg(z_bp=('z_avg','sum'), physical_value=('physical_avg','sum'), kept=('kept','any')).reset_index()
+        tot['avg_price'] = (tot['z_bp'] / tot['physical_value']).replace([np.inf, -np.inf], np.nan)
+        tot.loc[~(tot['avg_price'] > 0), 'avg_price'] = np.nan
+
+        # ! guard: a regional average far below the other regions' (payments missing for nearly all of the physical
+        # ! use, e.g. AJN lignite: 18 kUSD against 442,551 TJ) would turn any change in the payments into a huge
+        # ! change in fuel use. Replaced by the world average (payments / physical use over all regions) for that
+        # ! fuel and user group; for that region x fuel the physical total is then no longer the ALL_FUELS value.
+        # ! The world average is used and not the median of the regions: for coke and waste most regions' payments
+        # ! are far above the energy value, so a median would flag the few regions with a plausible price.
+        world = tot.groupby(['user_group','TRAD_COMM'], observed=True)[['z_bp','physical_value']].transform('sum')
+        ref_price = (world['z_bp'] / world['physical_value']).replace([np.inf, -np.inf], np.nan)
+        outlier = (tot['avg_price'].isna() | (tot['avg_price'] < ref_price / self.REGIONAL_PRICE_OUTLIER_RATIO)) & ref_price.notna()
+        shown = outlier & tot['kept']   # only the averages that are used
+        if shown.any():
+            print(f"calc_fuel_implicit_price: {int(shown.sum())} regional average prices below "
+                  f"world average/{self.REGIONAL_PRICE_OUTLIER_RATIO:g} (or missing) replaced by the world average:")
+            print(tot.loc[shown].assign(ref_price=ref_price[shown])
+                  .sort_values('physical_value', ascending=False)
+                  [['REG_imp','user_group','TRAD_COMM','z_bp','physical_value','avg_price','ref_price']]
+                  .to_string(index=False))
+        tot.loc[outlier, 'avg_price'] = ref_price[outlier]
+
+        # regions set to the world average by the user (REGIONAL_AVG_USE_WORLD), industries only
+        use_world = pd.Series(False, index=tot.index)
+        for fuel, regions in dict(self.REGIONAL_AVG_USE_WORLD).items():
+            regions = [regions] if isinstance(regions, str) else list(regions)
+            use_world |= (tot['TRAD_COMM'] == int(fuel)) & tot['REG_imp'].astype(str).isin(regions) & (tot['user_group'] == 'IND')
+        use_world &= ref_price.notna()
+        if (use_world & tot['kept']).any():
+            print("calc_fuel_implicit_price: regional average replaced by the world average (REGIONAL_AVG_USE_WORLD):")
+            print(tot.loc[use_world & tot['kept']].assign(world_price=ref_price[use_world & tot['kept']])
+                  [['REG_imp','TRAD_COMM','avg_price','world_price']].to_string(index=False))
+        tot.loc[use_world, 'avg_price'] = ref_price[use_world]
+
+        mrio = mrio.merge(tot[keys + ['avg_price']], how='left', on=keys)
+        mrio['implicit_price'] = mrio['avg_price']
+        mrio = mrio[mrio['kept']]
+
+        return mrio[['REG_imp','REG_exp','PROD_COMM','TRAD_COMM','implicit_price']]
 
     def calc_fuel_prod_base(self):
         mrio = self.IND_BASE[['REG_imp','REG_exp','PROD_COMM','TRAD_COMM','z_bp']].copy()
