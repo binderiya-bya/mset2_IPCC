@@ -8,6 +8,10 @@ Created on Thu Jun 29 16:53:55 2023
 import numpy as np
 from SourceCode.utils import MRIO_df_to_vec, MRIO_vec_to_df, MRIO_mat_to_df
 
+# years of output/capital history in the capital-productivity part of normal output;
+# years before model_start are filled with model_start values (see ModelRun.solve_year)
+CAPACITY_WINDOW = 10
+
 class normal_output_mod:
     def __init__(self, EXOG_VARS):
         self.output = EXOG_VARS.output
@@ -42,11 +46,11 @@ class normal_output_mod:
         comp2 = normal_output_growth * comp2
         normal_output_growth = comp2
 
-        # capital productivity based (1/2)
+        # capital productivity based (1/2): best output/capital ratio of the last
+        # CAPACITY_WINDOW years times current capital, so capacity stays tied to the
+        # capital stock instead of following output down within three years
         comp3 = np.column_stack(
-            [np.nan_to_num(self.common['q1']/self.common['k1'], posinf=0, neginf=0), 
-             np.nan_to_num(self.common['q2']/self.common['k2'], posinf=0, neginf=0),
-             np.nan_to_num(self.common['q3']/self.common['k3'], posinf=0, neginf=0)])
+            [np.nan_to_num(q_/k_, posinf=0, neginf=0) for q_, k_ in zip(self.common['q_window'], self.common['k_window'])])
         comp3 = np.amax(comp3, axis=1)
         comp3 = comp3 * self.common['k']
 

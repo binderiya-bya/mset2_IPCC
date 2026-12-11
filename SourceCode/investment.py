@@ -89,6 +89,9 @@ class invest:
         # set up params
         self.params = EXOG_VARS.PARAMETERS[['REG_imp','PROD_COMM','investment_int_rate_L1','investment_GDP_ln_L1','investment_dev_normaloutput_L1']].copy()
         self.params.columns = [x.replace("investment_","") for x in self.params.columns]
+        # fossil extraction: no GDP accelerator for now; investment follows utilisation
+        # (and the interest rate) only, so it does not grow with the economy regardless of demand
+        self.params.loc[self.params['PROD_COMM'].isin(EXOG_VARS.SECTOR_ROLES['fossil_extraction']), 'GDP_ln_L1'] = 0.0
 
         # get inflation target
         self.YEAR = year
@@ -202,16 +205,19 @@ class invest:
         utilisation['utilisation_rate'] = utilisation['q_base'] / utilisation['normal_output']
         utilisation['utilisation_rate_prev'] = utilisation['q_base_prev1'] / utilisation['normal_output_prev1']
         utilisation['delta_utilisation'] = utilisation['utilisation_rate'] / utilisation['utilisation_rate_prev']
+        # level of utilisation drives investment (gap to normal output, as in the price equation);
+        # no normal output (0 or missing) means no utilisation signal
+        utilisation.loc[~np.isfinite(utilisation['utilisation_rate']), 'utilisation_rate'] = 1.0
 
         # apply econometric parameters
-        investment = utilisation[['REG_imp','PROD_COMM','delta_utilisation']].merge(gdp_real[['REG_imp','delta_gdp']])\
+        investment = utilisation[['REG_imp','PROD_COMM','utilisation_rate']].merge(gdp_real[['REG_imp','delta_gdp']])\
             .merge(interest_rate[['REG_imp','delta_interest_rate_real']])
         investment = investment.merge(self.common['dk_base'], how='outer').fillna(1000)
 
         investment = investment.merge(self.params, how='left', on=['REG_imp','PROD_COMM'])
 
         investment['dk'] = investment['dk_base'] * (investment['delta_gdp'] - 1.0) * investment['GDP_ln_L1']
-        investment['dk'] += investment['dk_base'] * (investment['delta_utilisation'] - 1.0) * investment['dev_normaloutput_L1']
+        investment['dk'] += investment['dk_base'] * (investment['utilisation_rate'] - 1.0) * investment['dev_normaloutput_L1']
         investment['dk'] += investment['dk_base'] * (investment['delta_interest_rate_real']) * investment['int_rate_L1']
 
         # ! limit; we need this for sectors that go into zero and then back

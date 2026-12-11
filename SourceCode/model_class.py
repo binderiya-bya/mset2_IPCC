@@ -80,7 +80,7 @@ from SourceCode.income import income
 from SourceCode.GDP import GDP
 from SourceCode.results import results
 from SourceCode.variables import variables_table
-from SourceCode.normal_output import normal_output_mod
+from SourceCode.normal_output import normal_output_mod, CAPACITY_WINDOW
 from SourceCode.ftt_power import solve_year_ftt
 from SourceCode.cost_curves import cost_curves
 from SourceCode.utils import temporary_storage
@@ -2413,11 +2413,12 @@ class ModelRun:
         # normal_output = DYNAMIC['normal_output']
     
         normal_output_module = normal_output_mod(EXOG_VARS)
+        # capital-productivity window: years t-1 .. t-CAPACITY_WINDOW, years before model_start use model_start
+        window_years = [max(year - i, self.model_start) for i in range(1, CAPACITY_WINDOW + 1)]
         normal_output_module.load_dynamic({
                     'k': self.V.read_var('k', year), # this is capital stock at the END of this year AND the beginning of the next
-                    'k1': self.V.read_var('k', year-1),
-                    'k2': self.V.read_var('k', year-2),
-                    'k3': self.V.read_var('k', year-3),
+                    'k_window': [self.V.read_var('k', y) for y in window_years],
+                    'q_window': [self.V.read_var("output", y) for y in window_years],
                     'q1': self.V.read_var("output", year-1),
                     'q2': self.V.read_var("output", year-2),
                     'q3': self.V.read_var("output", year-3),
